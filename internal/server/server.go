@@ -89,6 +89,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tickets", s.tickets)
 	mux.HandleFunc("GET /api/days/{date}/tempo", s.tempoPlan)
 	mux.HandleFunc("POST /api/days/{date}/tempo", s.tempoApply)
+	mux.HandleFunc("GET /api/tempo/attributes", s.workAttributes)
 	mux.HandleFunc("POST /api/days/{date}/describe", s.describeDay)
 	mux.HandleFunc("GET /api/activity/{date}", s.activity)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
@@ -392,7 +393,8 @@ func (s *Server) logEntry(ctx context.Context, tc *tempo.Client, date time.Time,
 		}
 	}
 	if res.WorklogID == "" {
-		id, err := tc.Create(ctx, tempo.NewWorklog{AccountID: account, IssueID: issueID, Start: start, Seconds: secs, Description: e.Description()})
+		id, err := tc.Create(ctx, tempo.NewWorklog{AccountID: account, IssueID: issueID, Start: start, Seconds: secs, Description: e.Description(),
+			Attributes: tc.Attributes(e.Ticket)})
 		if err != nil {
 			res.Status, res.Error = "error", err.Error()
 			return res
@@ -490,9 +492,15 @@ func (s *Server) updateLogged(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return worklog.DayView{}, http.StatusBadGateway, err
 		}
+		// an update replaces the work attributes: read them first, so the ones set in Tempo stay
+		cur, err := tc.Get(ctx, e.WorklogID)
+		if err != nil {
+			return worklog.DayView{}, http.StatusBadGateway, fmt.Errorf("worklog in Tempo: %w", err)
+		}
 		ne := e
 		ne.Ticket, ne.Desc = ticket, desc
-		nw := tempo.NewWorklog{AccountID: account, IssueID: issueID, Start: wallClock(date, e.Start), Seconds: e.Minutes() * 60, Description: ne.Description()}
+		nw := tempo.NewWorklog{AccountID: account, IssueID: issueID, Start: wallClock(date, e.Start), Seconds: e.Minutes() * 60, Description: ne.Description(),
+			Attributes: tempo.Reapply(cur.Attributes, tc.Attributes(e.Ticket), tc.Attributes(ticket))}
 		if err := tc.Update(ctx, e.WorklogID, nw, ticket != e.Ticket); err != nil {
 			return worklog.DayView{}, http.StatusBadGateway, fmt.Errorf("Tempo rejected the change: %w", err)
 		}
@@ -501,7 +509,11 @@ func (s *Server) updateLogged(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return worklog.DayView{}, http.StatusBadGateway, fmt.Errorf("change sent, but it cannot be checked in Tempo: %w", err)
 		}
-		if got.IssueID != issueID || got.Description != nw.Description {
+		same := got.IssueID == issueID && got.Description == nw.Description
+		for k, v := range nw.Attributes {
+			same = same && got.Attributes[k] == v
+		}
+		if !same {
 			return worklog.DayView{}, http.StatusBadGateway, errors.New("Tempo returned a different worklog than sent – check it in Tempo, the file is unchanged")
 		}
 		v, err := s.Store.UpdateLogged(date, e.Key(), ticket, desc)
@@ -624,6 +636,23 @@ func (s *Server) installUpdate(w http.ResponseWriter, r *http.Request) {
 	}()
 	in.Installing = true
 	writeJSON(w, http.StatusAccepted, in)
+}
+
+// workAttributes returns Tempo's scheme of work attributes, for the rules in the settings.
+func (s *Server) workAttributes(w http.ResponseWriter, r *http.Request) {
+	tc, tempoErr := s.st().Tempo, s.st().TempoErr
+	if tc == nil {
+		fail(w, http.StatusServiceUnavailable, errors.New("Tempo unavailable: "+tempoErr), nil)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	attrs, err := tc.WorkAttributes(ctx)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err, nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"attributes": attrs})
 }
 
 // remoteDay reads the user's Tempo worklogs of a day as worklog entries.

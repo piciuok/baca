@@ -124,12 +124,13 @@ How suggestions are made:
 - “Log to Tempo” sends the open entries of the day and marks each in the file right after Tempo accepts it. A worklog already in Tempo (same issue, start and length) is only marked, so an interrupted run never logs twice.
 - “Edit in Tempo” changes a logged entry's ticket or description, in Tempo first and then in the file. “Delete from Tempo” removes the worklog and turns the block back into an open one, so you can fix its time and log it again.
 - “Worklog in Tempo ↗” opens the week in Tempo with that worklog in focus.
+- **Work attributes** (Settings → Jira and Tempo) are sent with every worklog of the matching tickets, also attributes the Tempo form hides, e.g. a project's work as billable. A rule matches `*` (every ticket), a project (`ABC`) or a ticket (`ABC-12`), and per attribute the most specific rule wins. The attributes and their values come from Tempo, so you pick them from a list. “Edit in Tempo” keeps a value changed by hand in Tempo; when the entry moves to another ticket, the old ticket's default gives way to the new one's.
 - “Sync from Tempo” compares the day with your worklogs in Tempo and shows the differences first. Tempo is the truth for logged worklogs: worklogs logged directly in Tempo are added, ones changed there take Tempo's time, ticket and description, and ones deleted there become open blocks again. An open block under a Tempo worklog is cut around it. A Tempo worklog that overlaps another logged one cannot be written and is shown as a conflict to fix in Tempo. You untick what you do not want; nothing is sent to Tempo.
 
 ## Settings
 
 Everything is in the UI under ⚙ (and in `~/.config/baca/config.json`, see `config.json.dist`): working hours
-(timeline and daily target), weekday names, the worklog file, Jira and Tempo, GitLab instances, GitHub
+(timeline and daily target), weekday names, the worklog file, Jira and Tempo (with work attributes), GitLab instances, GitHub
 accounts, calendars, Slack, the local probes and updates. Saving reloads the Tempo client and the probes
 without a restart. Tokens and private links never go back to the browser: the UI shows `••••••`, and leaving
 it as is keeps the stored value.

@@ -7,6 +7,7 @@
   },
   "jiraBaseUrl": "https://example.atlassian.net",
   "tempoBaseUrl": "https://api.tempo.io",
+  "workAttributes": [],
   "activity": {
     "git": {
       "repos": [

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,8 +31,9 @@ type Config struct {
 		Jira  string `json:"jira"`
 		Tempo string `json:"temp"`
 	} `json:"tokens"`
-	JiraBaseURL  string `json:"jiraBaseUrl"`
-	TempoBaseURL string `json:"tempoBaseUrl"`
+	JiraBaseURL    string          `json:"jiraBaseUrl"`
+	TempoBaseURL   string          `json:"tempoBaseUrl"`
+	WorkAttributes []AttributeRule `json:"workAttributes"`
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -195,6 +197,37 @@ type Worklog struct {
 	StartTime   string // 07:00:00
 	Seconds     int
 	Description string
+	Attributes  map[string]string // work attribute key -> value; filled by Get only
+}
+
+// attributeValues is how Tempo returns a worklog's work attributes.
+type attributeValues struct {
+	Values []struct {
+		Key   string `json:"key"`
+		Value string `json:"value"`
+	} `json:"values"`
+}
+
+func (a attributeValues) asMap() map[string]string {
+	m := map[string]string{}
+	for _, v := range a.Values {
+		m[v.Key] = v.Value
+	}
+	return m
+}
+
+// attributeList is the "attributes" field of a worklog sent to Tempo, ordered by key.
+func attributeList(m map[string]string) []map[string]string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]map[string]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, map[string]string{"key": k, "value": m[k]})
+	}
+	return out
 }
 
 // flexID reads an id Tempo may send as a number or a string.
@@ -237,6 +270,7 @@ type NewWorklog struct {
 	Start       time.Time
 	Seconds     int
 	Description string
+	Attributes  map[string]string // work attribute key -> value
 }
 
 // Create posts a worklog and returns its tempoWorklogId.
@@ -252,6 +286,9 @@ func (c *Client) Create(ctx context.Context, w NewWorklog) (string, error) {
 		"startTime":        w.Start.Format("15:04:05"),
 		"timeSpentSeconds": w.Seconds,
 		"description":      w.Description,
+	}
+	if len(w.Attributes) > 0 {
+		body["attributes"] = attributeList(w.Attributes)
 	}
 	var res struct {
 		ID flexID `json:"tempoWorklogId"`
@@ -272,19 +309,22 @@ func (c *Client) Get(ctx context.Context, id string) (Worklog, error) {
 		Issue struct {
 			ID flexID `json:"id"`
 		} `json:"issue"`
-		StartDate   string `json:"startDate"`
-		StartTime   string `json:"startTime"`
-		Seconds     int    `json:"timeSpentSeconds"`
-		Description string `json:"description"`
+		StartDate   string          `json:"startDate"`
+		StartTime   string          `json:"startTime"`
+		Seconds     int             `json:"timeSpentSeconds"`
+		Description string          `json:"description"`
+		Attributes  attributeValues `json:"attributes"`
 	}
 	if err := c.tempo(ctx, http.MethodGet, "/4/worklogs/"+url.PathEscape(id), nil, nil, &r); err != nil {
 		return Worklog{}, err
 	}
-	return Worklog{ID: string(r.ID), IssueID: string(r.Issue.ID), StartDate: r.StartDate, StartTime: r.StartTime, Seconds: r.Seconds, Description: r.Description}, nil
+	return Worklog{ID: string(r.ID), IssueID: string(r.Issue.ID), StartDate: r.StartDate, StartTime: r.StartTime, Seconds: r.Seconds,
+		Description: r.Description, Attributes: r.Attributes.asMap()}, nil
 }
 
 // Update overwrites a worklog. issueId is sent only when the worklog moves to another issue,
-// so a plain description fix never depends on Tempo accepting that field.
+// so a plain description fix never depends on Tempo accepting that field. The work attributes
+// are always sent in full (w.Attributes, read from the worklog first): an update replaces them.
 func (c *Client) Update(ctx context.Context, id string, w NewWorklog, moveIssue bool) error {
 	body := map[string]any{
 		"authorAccountId":  w.AccountID,
@@ -292,6 +332,7 @@ func (c *Client) Update(ctx context.Context, id string, w NewWorklog, moveIssue 
 		"startTime":        w.Start.Format("15:04:05"),
 		"timeSpentSeconds": w.Seconds,
 		"description":      w.Description,
+		"attributes":       attributeList(w.Attributes),
 	}
 	if moveIssue {
 		body["issueId"] = w.IssueID

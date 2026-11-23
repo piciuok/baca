@@ -30,6 +30,7 @@ type fakeAtlassian struct {
 	updates  []map[string]any
 	deleted  []string
 	stored   map[string]map[string]any // tempoWorklogId -> last PUT body
+	attrs    []any                     // work attributes of a worklog not PUT yet (set by hand in Tempo)
 }
 
 func (f *fakeAtlassian) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +75,17 @@ func (f *fakeAtlassian) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if issue == nil {
 			issue = 101
 		}
-		json.NewEncoder(w).Encode(map[string]any{"issue": map[string]any{"id": issue}, "description": b["description"]})
+		attrs, _ := b["attributes"].([]any)
+		if b == nil {
+			attrs = f.attrs
+		}
+		json.NewEncoder(w).Encode(map[string]any{"issue": map[string]any{"id": issue}, "description": b["description"], "attributes": map[string]any{"values": attrs}})
+	case r.Method == "GET" && r.URL.Path == "/4/work-attributes":
+		if r.URL.Query().Get("offset") != "0" {
+			io.WriteString(w, `{"results":[]}`)
+			return
+		}
+		io.WriteString(w, `{"results":[{"key":"_Billing_","name":"Billing","type":"STATIC_LIST","required":false,"values":["Billable","Internal"],"names":{"Billable":"Billable","Internal":"Internal work"}},{"key":"_Note_","name":"Note","type":"INPUT_FIELD","required":false}]}`)
 	case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/4/worklogs/"):
 		f.deleted = append(f.deleted, strings.TrimPrefix(r.URL.Path, "/4/worklogs/"))
 		w.WriteHeader(http.StatusNoContent)
@@ -95,6 +106,12 @@ func setup(t *testing.T, content string) (*httptest.Server, *fakeAtlassian, stri
 	var cfg tempo.Config
 	cfg.AccountEmail, cfg.Tokens.Jira, cfg.Tokens.Tempo = "me@example.com", "jira-token", "tempo-token"
 	cfg.JiraBaseURL, cfg.TempoBaseURL = atl.URL, atl.URL
+	cfg.WorkAttributes = []tempo.AttributeRule{
+		{Match: "*", Key: "_Source_", Value: "baca"},
+		{Match: "ABC", Key: "_Billing_", Value: "Billable"},
+		{Match: "abc-2", Key: "_Billing_", Value: "Internal"},
+		{Match: "XYZ", Key: "_Billing_", Value: "Other"},
+	}
 	s := &Server{Store: worklog.NewStore(path), Web: fstest.MapFS{"index.html": {Data: []byte("<html>")}, "favicon.png": {Data: []byte("\x89PNG")}}, Token: "tok"}
 	s.SetState(&State{Tempo: tempo.New(cfg)})
 	srv := httptest.NewServer(s.Handler())
@@ -145,6 +162,9 @@ func TestLogDay(t *testing.T) {
 	if len(fake.created) != 1 || fake.created[0]["issueId"] != float64(101) || fake.created[0]["startTime"] != "07:00:00" ||
 		fake.created[0]["timeSpentSeconds"] != float64(1800) || fake.created[0]["authorAccountId"] != "acc-1" {
 		t.Fatalf("created = %+v", fake.created)
+	}
+	if a := attrs(fake.created[0]); a != "_Billing_=Billable _Source_=baca" {
+		t.Fatalf("attributes = %s", a)
 	}
 	b, _ := os.ReadFile(path)
 	want := "@Wtorek 03.11\n*[07:00 - 07:30] - ABC-1 - CR #~9001~#\n*[07:30 - 08:00] - ABC-2 - Work #~777~#\n[08:00 - 08:10] - ??? - nothing\n[08:10 - 08:20] - ABC-404 - missing\n"
@@ -247,8 +267,21 @@ func TestPutDayAndGuard(t *testing.T) {
 	}
 }
 
+// attrs is the "attributes" a fake Tempo got, as "key=value ...".
+func attrs(body map[string]any) string {
+	out := []string{}
+	list, _ := body["attributes"].([]any)
+	for _, a := range list {
+		m, _ := a.(map[string]any)
+		out = append(out, m["key"].(string)+"="+m["value"].(string))
+	}
+	return strings.Join(out, " ")
+}
+
 func TestUpdateAndUnlog(t *testing.T) {
 	srv, fake, path := setup(t, "@Wtorek 03.11\n*[07:00 - 07:30] - ABC-1 - Review the import screen, fix the date parsing #~55~#\n[07:30 - 08:00] - ABC-2 - Work\n")
+	// in Tempo the worklog has its project's default and a note added by hand
+	fake.attrs = []any{map[string]any{"key": "_Billing_", "value": "Billable"}, map[string]any{"key": "_Note_", "value": "by hand"}}
 	var day worklog.DayView
 	call(t, srv, "GET", "/api/days/2026-11-03", "", &day)
 	key := day.Entries[0].Key()
@@ -270,6 +303,10 @@ func TestUpdateAndUnlog(t *testing.T) {
 		fake.updates[0]["issueId"] != nil || fake.updates[0]["startTime"] != "07:00:00" || fake.updates[0]["timeSpentSeconds"] != float64(1800) {
 		t.Fatalf("PUT body = %+v", fake.updates)
 	}
+	// an update replaces the attributes: the ones in Tempo go back, the missing default is added
+	if a := attrs(fake.updates[0]); a != "_Billing_=Billable _Note_=by hand _Source_=baca" {
+		t.Fatalf("attributes = %s", a)
+	}
 	b, _ := os.ReadFile(path)
 	if !strings.Contains(string(b), "*[07:00 - 07:30] - ABC-1 - Review the import screen, fix the date parsing, open PR #~55~#\n") {
 		t.Fatalf("file:\n%s", b)
@@ -279,6 +316,10 @@ func TestUpdateAndUnlog(t *testing.T) {
 	body = `{"hash":"` + out.Day.Hash + `","key":"` + key + `","ticket":"ABC-2","desc":"Work"}`
 	if code := call(t, srv, "POST", "/api/days/2026-11-03/logged/update", body, &out); code != 200 || fake.updates[1]["issueId"] != float64(102) {
 		t.Fatalf("move: %d %+v", code, fake.updates)
+	}
+	// the old ticket's default gives way to the new ticket's; the note set by hand stays
+	if a := attrs(fake.updates[1]); a != "_Billing_=Internal _Note_=by hand _Source_=baca" {
+		t.Fatalf("attributes after the move = %s", a)
 	}
 
 	// delete in Tempo turns the entry back into an open block
@@ -451,5 +492,19 @@ func TestDescribeTicketMatching(t *testing.T) {
 	}
 	if strings.Contains(prompt, "ABC-12 other ticket") || !strings.Contains(prompt, "late fix of the right ticket") {
 		t.Fatalf("prompt:\n%s", prompt)
+	}
+}
+
+func TestWorkAttributes(t *testing.T) {
+	srv, _, _ := setup(t, "")
+	var out struct {
+		Attributes []tempo.WorkAttribute `json:"attributes"`
+	}
+	if code := call(t, srv, "GET", "/api/tempo/attributes", "", &out); code != 200 {
+		t.Fatalf("status %d", code)
+	}
+	if len(out.Attributes) != 2 || out.Attributes[0].Key != "_Billing_" || out.Attributes[0].Names["Internal"] != "Internal work" ||
+		strings.Join(out.Attributes[0].Values, ",") != "Billable,Internal" || out.Attributes[1].Type != "INPUT_FIELD" {
+		t.Fatalf("attributes = %+v", out.Attributes)
 	}
 }

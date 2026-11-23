@@ -15,7 +15,7 @@
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif}
 body{padding:12px 16px 24px}
-button,input,textarea{font:inherit;color:inherit}
+button,input,textarea,select{font:inherit;color:inherit}
 button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
 button:hover{border-color:#3b414c}
 button:disabled{opacity:.45;cursor:default}
@@ -83,13 +83,14 @@ body.resizing, body.resizing *{cursor:ew-resize !important}
 #setFoot{border-top:1px solid var(--line)}
 .set-sec{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:10px 0}
 .set-sec legend{padding:0 6px;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em}
-.set-row{display:grid;grid-template-columns:190px 1fr;gap:6px 10px;align-items:center;margin:6px 0}
+.set-row{display:grid;grid-template-columns:190px minmax(0,1fr);gap:6px 10px;align-items:center;margin:6px 0}
 .set-row label{color:var(--muted)}
 .set-row input[type=text],.set-row input[type=password],.set-row input[type=number],.set-row input[type=time],.set-row textarea{width:100%}
 .set-row textarea{height:64px;font:12px/1.4 ui-monospace,Menlo,monospace}
 .set-hint{grid-column:2;font-size:11px;color:var(--muted);margin-top:-3px}
 .set-list .item{display:flex;gap:6px;margin:4px 0}
-.set-list .item input{flex:1;min-width:0}
+.set-list .item input,.set-list .item select{flex:1;min-width:0}
+.set-list .item input.narrow{flex:0 0 120px}
 .set-list .item button{flex:none}
 
 .zoombar{display:flex;justify-content:flex-end;align-items:center;gap:4px;margin:-4px 0 4px;font-size:12px}
@@ -784,6 +785,8 @@ const SETTINGS = [
     { path: 'tokens.jira', label: 'Jira token', type: 'secret', hint: 'id.atlassian.com → Security → API tokens' },
     { path: 'tokens.temp', label: 'Tempo token', type: 'secret', hint: 'Tempo → Settings → API integration' },
     { path: 'tempoBaseUrl', label: 'Tempo API address', type: 'text', placeholder: 'https://api.tempo.io' },
+    { path: 'workAttributes', label: 'Work attributes', type: 'attributes', add: 'attribute',
+      hint: 'sent with each worklog of the matching tickets, also ones the Tempo form hides: * = all, a project (ABC) or a ticket (ABC-12); the most specific wins. Editing a logged entry keeps values changed by hand in Tempo.' },
   ]},
   { title: 'GitLab', fields: [
     { path: 'activity.gitlab.enabled', label: 'Probe enabled', type: 'bool' },
@@ -835,16 +838,16 @@ const SETTINGS = [
   ]},
 ];
 let settingsCfg = null, settingsMask = '';
+let tempoAttrs = null;   // Tempo's scheme of work attributes while the settings are open; null = not (yet) loaded
 const getPath = (o, p) => p.split('.').reduce((a, k) => a == null ? a : a[k], o);
 function setPath(o, p, v) {
   const ks = p.split('.'); let a = o;
   for (const k of ks.slice(0, -1)) a = a[k] ??= {};
   a[ks.at(-1)] = v;
 }
-function settingsField(f) {
+function settingsField(f, v = getPath(settingsCfg, f.path)) {
   const row = document.createElement('div'); row.className = 'set-row';
   const lab = document.createElement('label'); lab.textContent = f.label; row.append(lab);
-  const v = getPath(settingsCfg, f.path);
   let el;
   const input = (type, val, ph) => { const i = document.createElement('input'); i.type = type; i.value = val ?? ''; if (ph) i.placeholder = ph; return i; };
   const listBox = (rows, mk, addLabel) => {
@@ -871,12 +874,57 @@ function settingsField(f) {
     case 'map': el = document.createElement('textarea'); el.value = Object.entries(v || {}).map(([k, x]) => `${k} = ${x}`).join('\n'); break;
     case 'strings': el = listBox(v, val => [input(f.secret ? 'password' : 'text', val, f.placeholder)], f.add); break;
     case 'objects': el = listBox(v, val => f.item.map(it => { const i = input(it.secret ? 'password' : 'text', val?.[it.key], it.placeholder); i.dataset.key = it.key; return i; }), f.add); break;
+    case 'attributes': el = listBox(v, val => attributeRow(val, input), f.add); break;
     default: el = input('text', v, f.placeholder);
   }
   el.dataset.path = f.path; el.dataset.type = f.type;
   row.append(el);
   if (f.hint) { const h = document.createElement('div'); h.className = 'set-hint'; h.textContent = f.hint; row.append(h); }
   return row;
+}
+// One work attribute rule: the tickets it matches, the attribute and its value - pickers from
+// Tempo's scheme once it is loaded, plain fields without it (Tempo not set up or unreachable).
+function attributeRow(val, input) {
+  const byKey = Object.fromEntries((tempoAttrs || []).map(a => [a.key, a]));
+  const select = (opts, cur) => {
+    const s = document.createElement('select');
+    for (const [v, label] of opts) s.add(new Option(label, v));
+    if (cur && !opts.some(([v]) => v === cur)) s.add(new Option(cur + ' (not in Tempo)', cur));
+    s.value = cur || opts[0]?.[0] || '';
+    return s;
+  };
+  const valueField = (attr, cur) => {
+    let el;
+    if (attr?.type === 'STATIC_LIST') el = select((attr.values || []).map(v => [v, attr.names?.[v] || v]), cur);
+    else if (attr?.type === 'CHECKBOX') el = select([['true', 'yes'], ['false', 'no']], cur);
+    else el = input('text', cur, 'value');
+    el.dataset.key = 'value';
+    return el;
+  };
+  const match = input('text', val?.match, '* / ABC / ABC-12'); match.dataset.key = 'match'; match.className = 'narrow';
+  const key = tempoAttrs
+    ? select(tempoAttrs.map(a => [a.key, a.name + (a.required ? ' *' : '')]), val?.key)
+    : input('text', val?.key, 'attribute key, e.g. _Billing_');
+  key.dataset.key = 'key';
+  let value = valueField(byKey[key.value], val?.value);
+  key.onchange = () => { const v = valueField(byKey[key.value], ''); value.replaceWith(v); value = v; };
+  return [match, key, value];
+}
+const readAttributes = el => [...el.querySelectorAll('.item')].map(it => {
+  const get = k => it.querySelector(`[data-key="${k}"]`).value.trim();
+  return { match: get('match').toUpperCase(), key: get('key'), value: get('value') };
+}).filter(r => r.match || r.value);
+// Loads Tempo's scheme and turns the rules' fields into pickers, keeping what was typed meanwhile.
+async function loadTempoAttributes() {
+  const f = SETTINGS.flatMap(s => s.fields).find(x => x.type === 'attributes');
+  const el = () => $('#setBody').querySelector('[data-type="attributes"]');
+  let note = '';
+  try { tempoAttrs = (await api('GET', '/api/tempo/attributes')).attributes; }
+  catch (e) { note = ` Tempo's list of attributes is unavailable (${e.message}): type the keys.`; }
+  if (!el() || !$('#settingsDlg').open) return;
+  const row = settingsField(f, readAttributes(el()));
+  if (note) row.querySelector('.set-hint').textContent += note;
+  el().closest('.set-row').replaceWith(row);
 }
 async function openSettings() {
   try {
@@ -892,6 +940,8 @@ async function openSettings() {
     body.append(fs);
   }
   $('#settingsDlg').showModal();
+  tempoAttrs = null;
+  if (cfg.tempo) loadTempoAttributes();
 }
 function readSettings() {
   const out = clone(settingsCfg);
@@ -904,6 +954,7 @@ function readSettings() {
       case 'lines': v = el.value.split('\n').map(x => x.trim()).filter(Boolean); if (!v.length) v = null; break;   // empty = the defaults
       case 'map': v = {}; for (const line of el.value.split('\n')) { const i = line.indexOf('='); if (i > 0) v[line.slice(0, i).trim()] = line.slice(i + 1).trim(); } if (!Object.keys(v).length) v = null; break;
       case 'strings': v = [...el.querySelectorAll('.item input')].map(i => i.value.trim()).filter(Boolean); break;
+      case 'attributes': v = readAttributes(el); break;
       case 'objects': v = [...el.querySelectorAll('.item')].map(it => Object.fromEntries([...it.querySelectorAll('input')].map(i => [i.dataset.key, i.value.trim()]))).filter(o => Object.values(o).some(Boolean)); break;
       default: v = el.value.trim();
     }

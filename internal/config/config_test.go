@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"baca/internal/activity"
+	"baca/internal/tempo"
 )
 
 func TestMaskAndMerge(t *testing.T) {
@@ -106,13 +107,15 @@ func TestMergeBindsSecretsToHosts(t *testing.T) {
 }
 
 func TestValidateURLsAndPaths(t *testing.T) {
-	bad := []Config{{JiraBaseURL: "http://acme.atlassian.net"}, {WorklogFile: "~/.zshrc"}, {WorklogFile: "~/notes/.hidden.txt"}, {WorklogFile: "~/x/worklog.sh"}}
+	bad := []Config{{JiraBaseURL: "http://acme.atlassian.net"}, {WorklogFile: "~/.zshrc"}, {WorklogFile: "~/notes/.hidden.txt"}, {WorklogFile: "~/x/worklog.sh"},
+		{WorkAttributes: []tempo.AttributeRule{{Match: "ABC", Key: "_Billing_"}}}}
 	for _, c := range bad {
 		if c.Validate() == nil {
 			t.Fatalf("accepted %+v", c)
 		}
 	}
-	good := Config{JiraBaseURL: "https://acme.atlassian.net", TempoBaseURL: "http://127.0.0.1:9000", WorklogFile: "~/work/log.txt"}
+	good := Config{JiraBaseURL: "https://acme.atlassian.net", TempoBaseURL: "http://127.0.0.1:9000", WorklogFile: "~/work/log.txt",
+		WorkAttributes: []tempo.AttributeRule{{Match: "ABC", Key: "_Billing_", Value: "Billable"}}}
 	if err := good.Validate(); err != nil {
 		t.Fatal(err)
 	}

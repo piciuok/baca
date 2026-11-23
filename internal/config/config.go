@@ -1,5 +1,5 @@
 // Package config is baca's config.json: the worklog file, working hours, Jira/Tempo
-// credentials and the activity probes with their accounts. It is written atomically with
+// credentials and work attributes, and the activity probes with their accounts. It is written atomically with
 // mode 600, and secrets are masked whenever the config goes to the UI.
 package config
 
@@ -15,6 +15,7 @@ import (
 
 	"baca/internal/activity"
 	"baca/internal/describe"
+	"baca/internal/tempo"
 	"baca/internal/worklog"
 )
 
@@ -28,13 +29,14 @@ type Config struct {
 		Jira  string `json:"jira"`
 		Tempo string `json:"temp"`
 	} `json:"tokens"`
-	JiraBaseURL  string          `json:"jiraBaseUrl"`
-	TempoBaseURL string          `json:"tempoBaseUrl"`
-	Workday      Workday         `json:"workday"`
-	Weekdays     []string        `json:"weekdays"` // names for new day headers, Sunday first, any language
-	Updates      Updates         `json:"updates"`
-	Activity     activity.Config `json:"activity"`
-	Describe     describe.Config `json:"describe"`
+	JiraBaseURL    string                `json:"jiraBaseUrl"`
+	TempoBaseURL   string                `json:"tempoBaseUrl"`
+	WorkAttributes []tempo.AttributeRule `json:"workAttributes"` // Tempo work attributes sent with the worklogs of matching tickets
+	Workday        Workday               `json:"workday"`
+	Weekdays       []string              `json:"weekdays"` // names for new day headers, Sunday first, any language
+	Updates        Updates               `json:"updates"`
+	Activity       activity.Config       `json:"activity"`
+	Describe       describe.Config       `json:"describe"`
 }
 
 // Updates: whether the app looks for new releases (every 6 h) and takes pre-releases.
@@ -123,6 +125,9 @@ func (c Config) Validate() error {
 		if strings.HasPrefix(base, ".") || !(strings.HasSuffix(strings.ToLower(base), ".txt") || strings.HasSuffix(strings.ToLower(base), ".md")) {
 			return fmt.Errorf("worklog file: use a .txt or .md file that is not hidden (got %q)", base)
 		}
+	}
+	if err := tempo.ValidateRules(c.WorkAttributes); err != nil {
+		return err
 	}
 	if a := c.Describe.Agent; a != "" && a != "claude" && a != "codex" {
 		return fmt.Errorf("descriptions: agent must be claude or codex, not %q", a)

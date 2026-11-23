@@ -95,7 +95,8 @@ func (a *app) apply(c config.Config) {
 		st.ConfigErr = a.loadErr.Error()
 	}
 	act := c.Activity // Defaults fills the copy only, config.json stays as written
-	tc, err := tempo.Prepare(tempo.Config{AccountEmail: c.AccountEmail, Tokens: c.Tokens, JiraBaseURL: c.JiraBaseURL, TempoBaseURL: c.TempoBaseURL})
+	tc, err := tempo.Prepare(tempo.Config{AccountEmail: c.AccountEmail, Tokens: c.Tokens, JiraBaseURL: c.JiraBaseURL, TempoBaseURL: c.TempoBaseURL,
+		WorkAttributes: c.WorkAttributes})
 	if err != nil {
 		st.TempoErr = err.Error()
 		log.Printf("Tempo disabled: %v", err)
