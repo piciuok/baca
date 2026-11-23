@@ -43,8 +43,8 @@ jobs:
         include:
           # macOS needs cgo (menu bar icon), so it builds on a Mac; the arm64 runner
           # cross-compiles amd64 with clang -arch x86_64.
-          - { os: macos-14, goos: darwin, goarch: arm64, cgo: "1" }
-          - { os: macos-14, goos: darwin, goarch: amd64, cgo: "1" }
+          - { os: macos-15, goos: darwin, goarch: arm64, cgo: "1" }
+          - { os: macos-15, goos: darwin, goarch: amd64, cgo: "1" }
           - { os: ubuntu-latest, goos: linux, goarch: amd64, cgo: "0" }
           - { os: ubuntu-latest, goos: linux, goarch: arm64, cgo: "0" }
     runs-on: ${{ matrix.os }}
