@@ -13,6 +13,7 @@
   --red:#ff4d4f; --accent:#4c9ffe; --green:#6dd3a8; --yellow:#f6c344;
 }
 *{box-sizing:border-box}
+[hidden]{display:none !important}   /* .row, a.btn ... would otherwise show a hidden element */
 html,body{margin:0;background:var(--bg);color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif}
 body{padding:12px 16px 24px}
 button,input,textarea,select{font:inherit;color:inherit}
@@ -57,7 +58,9 @@ header .grow{flex:1}
 .grid i.half{background:var(--line2)}
 .block{position:absolute;top:6px;bottom:6px;border-radius:4px;cursor:grab;overflow:hidden;padding:4px 7px;
   color:#0d0f12;font-weight:600;font-size:12px;white-space:nowrap;box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
-.block .t,.block .d{display:block;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.block .t,.block .d,.block .x{display:block;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.block .x{font-size:10px;margin-top:2px}
+.block .x b{background:rgba(0,0,0,.3);color:#fff;border-radius:3px;padding:0 4px}
 .block .d{font-weight:400;opacity:.8}
 .block .h{position:absolute;top:0;bottom:0;width:6px;cursor:ew-resize;z-index:1}
 .block .h.l{left:0}.block .h.r{right:0}
@@ -130,6 +133,14 @@ body.resizing, body.resizing *{cursor:ew-resize !important}
 .card h3{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:flex;align-items:center;gap:8px}
 .card h3 .grow{flex:1}
 .field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
+.attrs{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
+.attr{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
+.attr .n{color:var(--muted);min-width:64px}
+.attr label{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+.attr input[type=radio]{margin:0;accent-color:var(--accent)}
+.attr input[type=text]{flex:1;min-width:120px}
+.attr .def{font-size:11px;color:var(--muted)}
+.attr.off label{cursor:default;opacity:.6}
 .field input,.field textarea{width:100%}
 .row{display:flex;align-items:center;gap:8px}
 .note{font-size:12px;padding:6px 8px;border-radius:6px;background:rgba(109,211,168,.1);color:var(--green);margin-bottom:10px}
@@ -205,6 +216,7 @@ kbd{background:#0f1114;border:1px solid var(--line);border-radius:4px;padding:0 
       <div class="field"><label for="fTicket">Ticket</label><input id="fTicket" list="tickets" placeholder="ABC-123" autocomplete="off"></div>
       <div class="field"><label for="fDesc">Description <span class="muted">(empty = “Continue task”)</span></label>
         <textarea id="fDesc" rows="4" placeholder="Prepare ..., fix ..., verify ..."></textarea></div>
+      <div id="fAttrs" class="attrs" hidden></div>
       <div class="row"><span id="fTime" class="muted"></span><span style="flex:1"></span><a id="fJira" class="btn" target="_blank" rel="noopener" hidden></a><button id="fMerge" hidden title="Merge with the touching blocks of the same ticket">⇆ Merge</button><button id="fDescribe" title="Write this block's description from what you did">✨ Describe</button><button id="fDel" class="danger">Delete block</button></div>
       <div class="row" id="fTempo" hidden style="margin-top:8px"><span style="flex:1"></span>
         <button id="fUnlog" class="danger" title="Deletes the worklog in Tempo; the block stays, not logged">Delete from Tempo</button>
@@ -315,7 +327,8 @@ async function api(method, path, body) {
   if (!res.ok) { const e = new Error(data.error || res.statusText); e.status = res.status; e.data = data; throw e; }
   return data;
 }
-const toEntry = b => ({ start: b.start, end: b.end, ticket: b.ticket, desc: b.desc, logged: !!b.logged, worklogId: b.worklogId || '' });
+const toEntry = b => ({ start: b.start, end: b.end, ticket: b.ticket, desc: b.desc, logged: !!b.logged, worklogId: b.worklogId || '',
+  ...(hasAttrs(b.attrs) ? { attrs: b.attrs } : {}) });
 
 // ---------- stan ----------
 let cfg = {};
@@ -490,6 +503,11 @@ function renderTimeline() {
       (b.start >= VIEW_START ? '<span class="h l" data-edge="l"></span>' : '') + (b.end <= VIEW_END ? '<span class="h r" data-edge="r"></span>' : ''));
     el.querySelector('.t').textContent = b.ghost ? `${fmt(b.start)}–${fmt(b.end)}` : (b.logged ? '✓ ' : '') + (b.ticket || '—');
     el.querySelector('.d').textContent = b.ghost ? '' : (b.desc || '');
+    if (!b.ghost && hasAttrs(b.attrs)) {   // the block's own work attributes, e.g. non-billable
+      const x = document.createElement('span'), tag = document.createElement('b');
+      x.className = 'x'; tag.textContent = attrBadge(b.attrs); x.append(tag); el.append(x);
+      el.title = attrTitle(b.attrs);
+    }
     track.appendChild(el);
   }
   const now = new Date();
@@ -786,7 +804,7 @@ const SETTINGS = [
     { path: 'tokens.temp', label: 'Tempo token', type: 'secret', hint: 'Tempo → Settings → API integration' },
     { path: 'tempoBaseUrl', label: 'Tempo API address', type: 'text', placeholder: 'https://api.tempo.io' },
     { path: 'workAttributes', label: 'Work attributes', type: 'attributes', add: 'attribute',
-      hint: 'sent with each worklog of the matching tickets, also ones the Tempo form hides: * = all, a project (ABC) or a ticket (ABC-12); the most specific wins. Editing a logged entry keeps values changed by hand in Tempo.' },
+      hint: 'sent with each worklog of the matching tickets, also ones the Tempo form hides: * = all, a project (ABC) or a ticket (ABC-12); the most specific wins. A block can pick another value in its form, kept in the file as #[key=value]. Editing a logged entry keeps values changed by hand in Tempo.' },
   ]},
   { title: 'GitLab', fields: [
     { path: 'activity.gitlab.enabled', label: 'Probe enabled', type: 'bool' },
@@ -972,6 +990,7 @@ $('#setSave').onclick = async () => {
     cfg = await api('GET', '/api/config');
     applyWorkday(cfg.workday);
     if (cfg.weekdays?.length === 7) DAYS = cfg.weekdays;
+    attrScheme = null; loadAttrScheme();
     render(); loadActivity();
     renderFooter();
     toast('Settings saved, probes reloaded.');
@@ -1054,10 +1073,131 @@ function renderSum() {
   $('#logBtn').textContent = open ? `Log to Tempo (${open})` : 'Log to Tempo';
 }
 
+// ---------- a block's own work attributes ----------
+// The rules in the settings give every block its Tempo work attributes (e.g. billable); a block
+// keeps only its exceptions, written to the file as "#[key=value; key=value]".
+let attrScheme = null, attrSchemeErr = '';   // Tempo's work attributes by key; null = not (yet) loaded
+async function loadAttrScheme() {
+  if (!cfg.tempo || !(cfg.workAttributes || []).length) return;
+  try {
+    const list = (await api('GET', '/api/tempo/attributes')).attributes || [];
+    attrScheme = Object.fromEntries(list.map(a => [a.key, a])); attrSchemeErr = '';
+  } catch (e) { attrSchemeErr = e.message; }
+  renderTimeline(); renderAttrs(sel());
+}
+const hasAttrs = a => !!a && Object.keys(a).length > 0;
+function attrsMarker(a) {
+  return '#[' + Object.keys(a).sort().map(k => `${k}=${a[k]}`).join('; ') + ']';
+}
+const sameAttrs = (a, b) => (hasAttrs(a) ? attrsMarker(a) : '') === (hasAttrs(b) ? attrsMarker(b) : '');
+// the inside of "#[...]": every part key=value, or it is no marker (null)
+function parseAttrs(inner) {
+  const out = {};
+  for (let part of inner.split(';')) {
+    part = part.trim(); if (!part) continue;
+    const i = part.indexOf('='); if (i < 0) return null;
+    const k = part.slice(0, i).trim(), v = part.slice(i + 1).trim().replace(/\s+/g, ' ');
+    if (!/^[\p{L}\p{N}_.\-]+$/u.test(k) || !v) return null;
+    out[k] = v;
+  }
+  return hasAttrs(out) ? out : null;
+}
+// takes the markers out of a line: [the rest, their attributes or undefined]
+function cutAttrs(line) {
+  let attrs;
+  const rest = line.replace(/\s*#\[([^\[\]#]*)\]/g, (m, inner) => {
+    const a = parseAttrs(inner); if (!a) return m;
+    attrs = { ...attrs, ...a }; return '';
+  });
+  return [rest, attrs];
+}
+const MARKER_START = /^(#~[^~#\s]*~#|#\[[^\[\]#]*=[^\[\]#]*\])/;
+// the rules' attributes for a ticket, as the server sends them: the ticket, then its project, then *
+function ruleAttrs(ticket) {
+  const t = (ticket || '').trim().toUpperCase(), out = {}, rank = {};
+  for (const r of cfg.workAttributes || []) {
+    const m = (r.match || '').trim().toUpperCase();
+    const n = m === '*' ? 1 : m === t ? 3 : /^[A-Z][A-Z0-9]*$/.test(m) && t.startsWith(m + '-') ? 2 : 0;
+    if (n > (rank[r.key] || 0)) { out[r.key] = r.value; rank[r.key] = n; }
+  }
+  return out;
+}
+const attrName = k => attrScheme?.[k]?.name || k;
+function valueName(k, v) {
+  const a = attrScheme?.[k];
+  if (a?.type === 'CHECKBOX') return v === 'true' ? 'yes' : v === 'false' ? 'no' : v;
+  return a?.names?.[v] || v;
+}
+// on the timeline: a list value by its name, anything else as "Name: value"
+const attrBadge = a => Object.keys(a).sort().map(k => attrScheme?.[k]?.type === 'STATIC_LIST' ? valueName(k, a[k]) : `${attrName(k)}: ${valueName(k, a[k])}`).join(' · ');
+const attrTitle = a => Object.keys(a).sort().map(k => `${attrName(k)}: ${valueName(k, a[k])}`).join('\n');
+
+// One row per attribute the rules set (and any the block has): radios for a list or a checkbox,
+// a text field for the rest. The default comes from the rules for the block's ticket.
+function renderAttrs(b) {
+  const box = $('#fAttrs');
+  const editing = !!b && editLogged === b.id;
+  const own = (editing ? editAttrs : b?.attrs) || {};
+  const keys = b ? [...new Set([...(cfg.workAttributes || []).map(r => r.key), ...Object.keys(own)])] : [];
+  box.hidden = !keys.length;
+  if (!keys.length) { box.replaceChildren(); return; }
+  const defs = ruleAttrs(editing ? fTicket.value : b.ticket);
+  const off = !!b.logged && !editing;
+  const rows = keys.map(key => {
+    const a = attrScheme?.[key], def = defs[key], cur = own[key] ?? def ?? '';
+    const row = document.createElement('div');
+    row.className = 'attr' + (off ? ' off' : '');
+    const name = document.createElement('span');
+    name.className = 'n'; name.textContent = attrName(key); name.title = key;
+    row.append(name);
+    if (a && a.type !== 'STATIC_LIST' && a.type !== 'CHECKBOX') {   // free text, a number, an account ...
+      const inp = document.createElement('input');
+      inp.type = 'text'; inp.value = own[key] || ''; inp.disabled = off;
+      inp.placeholder = def ? `default: ${def}` : 'not set';
+      inp.onchange = () => pickAttr(key, inp.value.replace(/[\[\];#]/g, ' ').trim().replace(/\s+/g, ' '));
+      row.append(inp);
+      return row;
+    }
+    // without Tempo's list: the values the rules use
+    let values = a?.type === 'CHECKBOX' ? ['true', 'false'] : a ? [...(a.values || [])]
+      : (cfg.workAttributes || []).filter(r => r.key === key).map(r => r.value);
+    values = [...new Set([...(def === undefined ? [''] : []), ...values, ...(def !== undefined ? [def] : []), ...(own[key] ? [own[key]] : [])])];
+    for (const v of values) {
+      const label = document.createElement('label'), r = document.createElement('input');
+      r.type = 'radio'; r.name = 'attr-' + key; r.value = v; r.checked = v === cur; r.disabled = off;
+      r.onchange = () => { if (r.checked) pickAttr(key, v); };
+      label.append(r, v === '' ? 'not set' : valueName(key, v));
+      if (a && v && a.type === 'STATIC_LIST' && !(a.values || []).includes(v)) label.append(' (not in Tempo)');
+      if (v === (def ?? '')) { const d = document.createElement('span'); d.className = 'def'; d.textContent = 'default'; label.append(d); }
+      row.append(label);
+    }
+    return row;
+  });
+  if (!attrScheme && attrSchemeErr) {
+    const n = document.createElement('div');
+    n.className = 'muted'; n.textContent = `Tempo's list of attributes is unavailable (${attrSchemeErr}).`;
+    rows.push(n);
+  }
+  box.replaceChildren(...rows);
+}
+// picking the default drops the exception, so a changed rule reaches the block again
+function pickAttr(key, v) {
+  const b = sel(); if (!b) return;
+  const editing = editLogged === b.id;
+  if (b.logged && !editing) return;
+  const def = ruleAttrs(editing ? fTicket.value : b.ticket)[key];
+  const own = { ...((editing ? editAttrs : b.attrs) || {}) };
+  if (v === '' || v === def) delete own[key]; else own[key] = v;
+  if (editing) { editAttrs = own; renderAttrs(b); return; }   // goes to Tempo on "Save to Tempo"
+  snapshot();
+  if (hasAttrs(own)) b.attrs = own; else delete b.attrs;
+  changed(); renderTimeline(); renderOutput(); renderForm();
+}
+
 // ---------- block editing ----------
 const fTicket = $('#fTicket'), fDesc = $('#fDesc');
 let editSnap = null;
-let editLogged = null, busyTempo = false, unlogArmed = null;   // editing a logged block
+let editLogged = null, editAttrs = null, busyTempo = false, unlogArmed = null;   // editing a logged block
 function renderForm() {
   const b = sel();
   $('#noSel').hidden = !!b; $('#form').hidden = !b;
@@ -1081,6 +1221,7 @@ function renderForm() {
   } else editLogged = null;
   renderJiraLink(b);
   renderFormTime();
+  renderAttrs(b);
   renderDescribing();
 }
 // links only to an http(s) Jira (the server checks the setting too)
@@ -1108,9 +1249,10 @@ for (const el of [fTicket, fDesc]) {
   });
 }
 fTicket.addEventListener('input', () => {
-  const b = sel(); if (!b || b.logged) return;
+  const b = sel(); if (!b) return;
+  if (b.logged) { if (editLogged === b.id) renderAttrs(b); return; }   // the defaults follow the ticket
   b.ticket = fTicket.value.trim().toUpperCase();
-  changed(); renderTimeline(); renderSum(); renderOutput(); renderJiraLink(b);
+  changed(); renderTimeline(); renderSum(); renderOutput(); renderJiraLink(b); renderAttrs(b);
 });
 fDesc.addEventListener('input', () => {
   const b = sel(); if (!b || b.logged) return;
@@ -1134,9 +1276,9 @@ async function tempoCall(action, extra) {
     toast(e.message, true);
   } finally { busyTempo = false; unlogArmed = null; formFor = undefined; render(); }
 }
-$('#fEdit').onclick = () => { const b = sel(); if (!b) return; editLogged = b.id; unlogArmed = null; renderForm(); fDesc.focus(); };
-$('#fCancel').onclick = () => { editLogged = null; formFor = undefined; renderForm(); };
-$('#fSave').onclick = () => tempoCall('update', { ticket: fTicket.value, desc: fDesc.value });
+$('#fEdit').onclick = () => { const b = sel(); if (!b) return; editLogged = b.id; editAttrs = { ...(b.attrs || {}) }; unlogArmed = null; renderForm(); fDesc.focus(); };
+$('#fCancel').onclick = () => { editLogged = null; editAttrs = null; formFor = undefined; renderForm(); };
+$('#fSave').onclick = () => tempoCall('update', { ticket: fTicket.value, desc: fDesc.value, attrs: editAttrs || {} });
 $('#fUnlog').onclick = () => {
   const b = sel(); if (!b) return;
   if (unlogArmed !== b.id) { unlogArmed = b.id; $('#fUnlog').textContent = `Really delete #${b.worklogId} from Tempo?`; return; }
@@ -1152,8 +1294,10 @@ fDesc.addEventListener('keydown', e => {
 function touchingRun(b) {
   if (!b || b.logged) return [b];
   const run = [b];
-  for (let cur = b, x; (x = blocks.find(o => !o.logged && o.ticket === b.ticket && o.end === cur.start)); cur = x) run.unshift(x);
-  for (let cur = b, x; (x = blocks.find(o => !o.logged && o.ticket === b.ticket && o.start === cur.end)); cur = x) run.push(x);
+  // only blocks with the same own attributes: a non-billable piece must not vanish into a billable one
+  const alike = o => !o.logged && o.ticket === b.ticket && sameAttrs(o.attrs, b.attrs);
+  for (let cur = b, x; (x = blocks.find(o => alike(o) && o.end === cur.start)); cur = x) run.unshift(x);
+  for (let cur = b, x; (x = blocks.find(o => alike(o) && o.start === cur.end)); cur = x) run.push(x);
   return run;
 }
 // descriptions in order, without "Continue task" fillers and repeats; distinct ones joined by "; "
@@ -1202,6 +1346,7 @@ function header(d) {
 function entryLine(b) {
   const desc = (b.desc || '').trim().replace(/\s+/g, ' ') || 'Continue task';
   let s = `[${fmt(b.start)} - ${fmt(b.end)}] - ${b.ticket || '???'} - ${desc}`;
+  if (hasAttrs(b.attrs)) s += ' ' + attrsMarker(b.attrs);
   if (b.logged) s = '*' + s + (b.worklogId ? ` #~${b.worklogId}~#` : '');
   return s;
 }
@@ -1225,13 +1370,14 @@ $('#copy').onclick = async () => {
 };
 
 // ---------- import ----------
-// A line wrapped when copying from a terminal (no [, *, @, #) is joined to the entry above it.
+// A line wrapped when copying from a terminal (no [, *, @, # - except a #~id~# or #[key=value] marker)
+// is joined to the entry above it.
 function joinWrapped(txt) {
   const out = [];
   let prevEntry = false;
   for (const raw of txt.split('\n')) {
     const t = raw.trim();
-    const cont = prevEntry && t && !/^([\[*@#]|Razem |Pominięte|Worklog za|Inny dzień)/.test(t);
+    const cont = prevEntry && t && (MARKER_START.test(t) || !/^([\[*@#]|Razem |Pominięte|Worklog za|Inny dzień)/.test(t));
     if (cont) { out[out.length - 1] += ' ' + t; continue; }   // still an entry, so it may continue again
     out.push(raw);
     prevEntry = /^\s*\*?\s*\[\d{1,2}:\d{2}/.test(raw) && raw.length >= WRAP_MIN;
@@ -1247,7 +1393,8 @@ function parseWorklog(txt, baseDay) {
       const y = h[3] ? (h[3].length === 2 ? '20' + h[3] : h[3]) : baseDay.slice(0, 4);
       date = `${y}-${pad(+h[2])}-${pad(+h[1])}`; continue;
     }
-    const line = raw.replace(/\s*#~[^~#\s]*~#\s*$/, '');
+    const [rest, attrs] = cutAttrs(raw);
+    const line = rest.replace(/\s*#~[^~#\s]*~#\s*$/, '');
     const m = line.match(/^\s*\*?\s*\[(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\]\s*-\s*(\S+)\s*-\s*(.*)$/);
     if (!m) { if (raw.trim()) skipped++; continue; }
     let s = snap(+m[1] * 60 + +m[2]), e = snap(+m[3] * 60 + +m[4]);
@@ -1255,7 +1402,7 @@ function parseWorklog(txt, baseDay) {
     s = clamp(s, AXIS_START, AXIS_END); e = clamp(e, AXIS_START, AXIS_END);
     let desc = m[6].trim(); if (desc === 'Continue task') desc = '';
     const ticket = m[5].toUpperCase() === '???' ? '' : m[5].toUpperCase();
-    out.push({ id: uid(), start: s, end: e, ticket, desc, logged: false });
+    out.push({ id: uid(), start: s, end: e, ticket, desc, logged: false, ...(attrs ? { attrs } : {}) });
   }
   out.sort((a, b) => a.start - b.start);
   const res = [];
@@ -1530,6 +1677,7 @@ addEventListener('resize', () => { renderTimeline(); renderSum(); });
     if (cfg.weekdays?.length === 7) DAYS = cfg.weekdays;
     render();
     renderFooter();
+    loadAttrScheme();
   } catch {
     toast('No server or an old link. Run: baca open', true);
     return;

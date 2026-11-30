@@ -224,6 +224,7 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 	}
 	if st.Tempo != nil {
 		cfg["jiraBase"] = st.Tempo.JiraBase()
+		cfg["workAttributes"] = st.Tempo.Rules() // the defaults of the block form
 	}
 	writeJSON(w, http.StatusOK, cfg)
 }
@@ -394,7 +395,7 @@ func (s *Server) logEntry(ctx context.Context, tc *tempo.Client, date time.Time,
 	}
 	if res.WorklogID == "" {
 		id, err := tc.Create(ctx, tempo.NewWorklog{AccountID: account, IssueID: issueID, Start: start, Seconds: secs, Description: e.Description(),
-			Attributes: tc.Attributes(e.Ticket)})
+			Attributes: tempo.Effective(tc.Attributes(e.Ticket), e.Attrs)})
 		if err != nil {
 			res.Status, res.Error = "error", err.Error()
 			return res
@@ -408,10 +409,11 @@ func (s *Server) logEntry(ctx context.Context, tc *tempo.Client, date time.Time,
 }
 
 type loggedReq struct {
-	Hash   string `json:"hash"`
-	Key    string `json:"key"`
-	Ticket string `json:"ticket"`
-	Desc   string `json:"desc"`
+	Hash   string            `json:"hash"`
+	Key    string            `json:"key"`
+	Ticket string            `json:"ticket"`
+	Desc   string            `json:"desc"`
+	Attrs  map[string]string `json:"attrs"` // the entry's own work attributes; missing = unchanged
 }
 
 // withLogged runs fn for one logged entry of the day the user confirmed (hash), holding the
@@ -469,7 +471,8 @@ func (s *Server) withLogged(w http.ResponseWriter, r *http.Request, fn func(ctx 
 	writeJSON(w, http.StatusOK, map[string]any{"day": day})
 }
 
-// updateLogged sends a new ticket/description of a logged entry to Tempo, then to the file.
+// updateLogged sends a new ticket, description or own work attributes of a logged entry to Tempo,
+// then to the file.
 func (s *Server) updateLogged(w http.ResponseWriter, r *http.Request) {
 	s.withLogged(w, r, func(ctx context.Context, tc *tempo.Client, date time.Time, req loggedReq, e worklog.Entry) (worklog.DayView, int, error) {
 		ticket := strings.ToUpper(strings.TrimSpace(req.Ticket))
@@ -480,7 +483,17 @@ func (s *Server) updateLogged(w http.ResponseWriter, r *http.Request) {
 		if !ticketRE.MatchString(ticket) {
 			return worklog.DayView{}, http.StatusUnprocessableEntity, errors.New("invalid ticket: " + ticket)
 		}
-		if ticket == e.Ticket && desc == e.Desc {
+		attrs := e.Attrs
+		if req.Attrs != nil {
+			attrs = req.Attrs
+		}
+		if len(attrs) == 0 {
+			attrs = nil
+		}
+		if err := worklog.ValidateAttrs(attrs); err != nil {
+			return worklog.DayView{}, http.StatusUnprocessableEntity, err
+		}
+		if ticket == e.Ticket && desc == e.Desc && worklog.SameAttrs(attrs, e.Attrs) {
 			v, err := s.Store.GetDay(date)
 			return v, http.StatusInternalServerError, err
 		}
@@ -500,7 +513,7 @@ func (s *Server) updateLogged(w http.ResponseWriter, r *http.Request) {
 		ne := e
 		ne.Ticket, ne.Desc = ticket, desc
 		nw := tempo.NewWorklog{AccountID: account, IssueID: issueID, Start: wallClock(date, e.Start), Seconds: e.Minutes() * 60, Description: ne.Description(),
-			Attributes: tempo.Reapply(cur.Attributes, tc.Attributes(e.Ticket), tc.Attributes(ticket))}
+			Attributes: tempo.Edit(cur.Attributes, tc.Attributes(e.Ticket), e.Attrs, tc.Attributes(ticket), attrs)}
 		if err := tc.Update(ctx, e.WorklogID, nw, ticket != e.Ticket); err != nil {
 			return worklog.DayView{}, http.StatusBadGateway, fmt.Errorf("Tempo rejected the change: %w", err)
 		}
@@ -516,7 +529,7 @@ func (s *Server) updateLogged(w http.ResponseWriter, r *http.Request) {
 		if !same {
 			return worklog.DayView{}, http.StatusBadGateway, errors.New("Tempo returned a different worklog than sent – check it in Tempo, the file is unchanged")
 		}
-		v, err := s.Store.UpdateLogged(date, e.Key(), ticket, desc)
+		v, err := s.Store.UpdateLogged(date, e.Key(), ticket, desc, attrs)
 		if err != nil {
 			return v, http.StatusInternalServerError, fmt.Errorf("changed in Tempo, but not in the file: %w", err)
 		}

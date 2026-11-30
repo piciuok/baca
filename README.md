@@ -60,6 +60,7 @@ baca serve -open     the UI server without the icon (development)
 *[07:00 - 07:10] - ABC-752 - Code review #~123456~#
 [07:10 - 08:40] - ABC-868 - Write the setup guide, check screenshots
 [08:40 - 09:00] - ABC-868 - Continue task
+[09:00 - 09:30] - ABC-868 - Internal sync #[_Billing_=NonBillable]
 ```
 
 The worklog is one text file (`worklogFile`, by default `~/.local/share/baca/worklog.txt`). You can read it at
@@ -71,6 +72,7 @@ day.
 
 - Newest day on top. A header is `@<weekday> DD.MM` with an optional year (`@Tuesday 03.11.2026`). Only the date is read, so the weekday can be in any language. New headers use the names from the settings (English by default, e.g. `@星期二 03.11` if you prefer).
 - `*` at the start and `#~<tempoWorklogId>~#` at the end mark an entry logged to Tempo. Such an entry is never sent twice and its block cannot be dragged.
+- `#[key=value; key=value]` after the description gives the entry its own Tempo work attributes, over the rules in the settings, e.g. one non-billable meeting in a billable project. The key is the attribute's key in Tempo and the value is what Tempo stores (for a list, the value, not its display name). Only the exceptions are written, so a changed rule still reaches every other entry. A bracket that is not all `key=value` (`#[0]`, `#[todo]`) stays part of the description.
 - An empty description is written as `Continue task`, a missing ticket as `???` (never logged).
 - Lines the parser does not understand (`#` comments, notes) stay in the file. A save changes only the edited day.
 - A long entry wrapped when copied from a terminal is joined back when the next line continues it.
@@ -80,7 +82,8 @@ day.
 - **Timeline** (top): drag on empty space to add a block, drag an edge to resize (touching neighbours share the edge, a gap fills first), drag the middle to move. Logged blocks are striped and locked.
 - **Zoom**: pinch or ⌘/Ctrl + wheel over the timeline zooms the timeline and the activity bar together (down to 30 minutes); swipe sideways or Shift + wheel pans; − + Fit ◀ ▶ do the same with buttons.
 - **Activity** (middle): the apps you used and suggested blocks. A click adds a suggestion into the free time, “Accept all suggestions” fills the day; a suggestion next to an open block of the same ticket extends that block. Hover shows where the ticket came from, the apps and the window titles.
-- **⇆ Merge** joins touching open blocks of one ticket into one; their descriptions are kept in order, without “Continue task” fillers. Logged blocks stay separate (each is its own worklog in Tempo).
+- **Work attributes** (in the block form, under the description): one row per attribute the rules in the settings set, e.g. Billing: ◉ Billable (default) ○ Non-billable ○ Internal. The default comes from the rules for the block's ticket; another value is the block's own and shows on the timeline. A logged block changes it with “Edit in Tempo”.
+- **⇆ Merge** joins touching open blocks of one ticket (and the same own work attributes) into one; their descriptions are kept in order, without “Continue task” fillers. Logged blocks stay separate (each is its own worklog in Tempo).
 - **Totals** (bottom): time per ticket, the daily target as a red line, overtime past it.
 - **Worklog**: the day as text, ready to copy, and “Log to Tempo”.
 
@@ -124,7 +127,7 @@ How suggestions are made:
 - “Log to Tempo” sends the open entries of the day and marks each in the file right after Tempo accepts it. A worklog already in Tempo (same issue, start and length) is only marked, so an interrupted run never logs twice.
 - “Edit in Tempo” changes a logged entry's ticket or description, in Tempo first and then in the file. “Delete from Tempo” removes the worklog and turns the block back into an open one, so you can fix its time and log it again.
 - “Worklog in Tempo ↗” opens the week in Tempo with that worklog in focus.
-- **Work attributes** (Settings → Jira and Tempo) are sent with every worklog of the matching tickets, also attributes the Tempo form hides, e.g. a project's work as billable. A rule matches `*` (every ticket), a project (`ABC`) or a ticket (`ABC-12`), and per attribute the most specific rule wins. The attributes and their values come from Tempo, so you pick them from a list. “Edit in Tempo” keeps a value changed by hand in Tempo; when the entry moves to another ticket, the old ticket's default gives way to the new one's.
+- **Work attributes** (Settings → Jira and Tempo) are sent with every worklog of the matching tickets, also attributes the Tempo form hides, e.g. a project's work as billable. A rule matches `*` (every ticket), a project (`ABC`) or a ticket (`ABC-12`), and per attribute the most specific rule wins. The attributes and their values come from Tempo, so you pick them from a list. One block can pick another value in its form (saved as `#[key=value]` in the file); “Log to Tempo” sends it instead of the rule's. “Edit in Tempo” keeps a value changed by hand in Tempo, unless you pick another one in the form; when the entry moves to another ticket, the old ticket's default gives way to the new one's.
 - “Sync from Tempo” compares the day with your worklogs in Tempo and shows the differences first. Tempo is the truth for logged worklogs: worklogs logged directly in Tempo are added, ones changed there take Tempo's time, ticket and description, and ones deleted there become open blocks again. An open block under a Tempo worklog is cut around it. A Tempo worklog that overlaps another logged one cannot be written and is shown as a conflict to fix in Tempo. You untick what you do not want; nothing is sent to Tempo.
 
 ## Settings
@@ -148,7 +151,7 @@ it as is keeps the stored value.
 - The UI token in `~/.local/state/baca/token` (mode 600) never travels in a URL. The icon and `baca open` open `/?c=<code>`: a code made from the token, valid for two minutes and only once, which the server exchanges for an HttpOnly, SameSite=Strict cookie before redirecting to a clean `/`. API calls need that cookie plus the `X-Baca` header (no other web page can send it), or the token in `X-Baca-Token`. Before opening the browser, baca checks that the server on the port knows the token, so a program squatting the port never gets a code.
 - Stored tokens stay with their host: changing a service URL or account needs the token typed again. Service URLs must be https. The worklog must be a visible `.txt`/`.md` file.
 - `config.json`, the worklog, the activity files and the logs are readable by you only. `activity.retentionDays` deletes old activity (off by default).
-- The page is never framed and sends no `Referer`. Descriptions can never carry the `#~id~#` marker.
+- The page is never framed and sends no `Referer`. Descriptions can never carry the `#~id~#` or `#[key=value]` marker.
 - Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 
 ## Updates and releases

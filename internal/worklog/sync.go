@@ -145,6 +145,7 @@ func ApplySync(local []Entry, changes []Change, accept map[string]bool) ([]Entry
 				idless := e.WorklogID == "" && c.Local != nil && e.Start == c.Local.Start && e.End == c.Local.End && e.Ticket == c.Local.Ticket
 				if e.Logged && (e.WorklogID == c.ID || idless) {
 					entries[i] = *c.Tempo
+					entries[i].Attrs = e.Attrs // the list from Tempo has no attributes: keep the file's marker
 				}
 			}
 			booked = append(booked, *c.Tempo)

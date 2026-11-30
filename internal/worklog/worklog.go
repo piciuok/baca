@@ -3,9 +3,12 @@
 //	@Wtorek 03.11
 //	*[07:00 - 07:10] - ABC-752 - CR #~123456~#
 //	[07:10 - 08:40] - ABC-868 - Write the setup guide, ...
+//	[08:40 - 09:00] - ABC-868 - Internal sync #[_Billing_=NonBillable]
 //
 // Days start with an "@<weekday> DD.MM[.YYYY]" header, newest day on top. An entry
-// already logged in Tempo starts with "*" and ends with "#~<tempoWorklogId>~#".
+// already logged in Tempo starts with "*" and ends with "#~<tempoWorklogId>~#". An entry's
+// own Tempo work attributes - the ones that differ from the settings' rules - are written as
+// "#[key=value; key=value]" after the description.
 // Every line the parser does not understand is kept as it is, and a write touches
 // only the lines of the day being written.
 package worklog
@@ -27,6 +30,9 @@ type Entry struct {
 	Desc      string `json:"desc"`
 	Logged    bool   `json:"logged"`
 	WorklogID string `json:"worklogId,omitempty"`
+	// Attrs are the entry's own Tempo work attributes (key -> value): they win over the rules
+	// in the settings. Only the exceptions are kept, so a changed rule still reaches the others.
+	Attrs map[string]string `json:"attrs,omitempty"`
 }
 
 func (e Entry) Minutes() int { return e.End - e.Start }
@@ -45,10 +51,12 @@ func (e Entry) Description() string {
 
 var tagLike = regexp.MustCompile(`#~[^~]*~#`)
 
-// CleanDesc is a description as the file may hold it: one line, no control characters and no
-// "#~id~#" marker, which would make the entry read back as logged under that worklog id.
+// CleanDesc is a description as the file may hold it: one line, no control characters, no
+// "#~id~#" marker, which would make the entry read back as logged under that worklog id, and no
+// "#[key=value]" marker, which would read back as the entry's work attributes.
 func CleanDesc(s string) string {
 	s = tagLike.ReplaceAllString(s, "")
+	s, _ = cutAttrs(s)
 	s = strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f {
 			return ' '
@@ -64,6 +72,9 @@ func (e Entry) String() string {
 		t = "???"
 	}
 	s := fmt.Sprintf("[%s - %s] - %s - %s", HM(e.Start), HM(e.End), t, e.Description())
+	if m := AttrsMarker(e.Attrs); m != "" {
+		s += " " + m
+	}
 	if e.Logged {
 		s = "*" + s
 		if e.WorklogID != "" {
@@ -151,6 +162,7 @@ func Header(d time.Time) string {
 
 // ParseEntry parses one entry line; ok is false for any other line.
 func ParseEntry(line string) (e Entry, ok bool) {
+	line, e.Attrs = cutAttrs(line)
 	if m := tagRE.FindStringSubmatchIndex(line); m != nil {
 		e.WorklogID = line[m[2]:m[3]]
 		line = line[:m[0]]
@@ -253,6 +265,9 @@ func isContinuation(prev, line string) bool {
 	if len([]rune(prev)) < WrapMin || t == "" {
 		return false
 	}
+	if markerStart.MatchString(t) { // the tail of a line cut right before "#~id~#" or "#[key=value]"
+		return true
+	}
 	for _, p := range []string{"#", "@", "[", "*", "Razem ", "Pominięte", "Worklog za", "Inny dzień"} {
 		if strings.HasPrefix(t, p) {
 			return false
@@ -260,6 +275,8 @@ func isContinuation(prev, line string) bool {
 	}
 	return true
 }
+
+var markerStart = regexp.MustCompile(`^(#~[^~#\s]*~#|#\[[^\[\]#]*=[^\[\]#]*\])`)
 
 // parseHeader reads "@Wtorek 03.11[.2026]"; without a year it takes the latest one not after ceiling.
 func parseHeader(line string, ceiling time.Time, loc *time.Location) (time.Time, bool) {
@@ -364,6 +381,9 @@ func Validate(entries []Entry) error {
 		}
 		if strings.ContainsAny(e.Ticket, " \t[]") {
 			return fmt.Errorf("invalid ticket %q", e.Ticket)
+		}
+		if err := ValidateAttrs(e.Attrs); err != nil {
+			return fmt.Errorf("entry %s-%s: %w", HM(e.Start), HM(e.End), err)
 		}
 		if i > 0 && e.Start < s[i-1].End {
 			return fmt.Errorf("entries %s-%s and %s-%s overlap", HM(s[i-1].Start), HM(s[i-1].End), HM(e.Start), HM(e.End))

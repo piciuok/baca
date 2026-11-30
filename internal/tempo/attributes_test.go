@@ -77,3 +77,39 @@ func TestReapply(t *testing.T) {
 		}
 	}
 }
+
+func TestEffective(t *testing.T) {
+	got := show(Effective(map[string]string{"_Billing_": "Billable", "_Source_": "baca"}, map[string]string{"_Billing_": "NonBillable", "_Type_": "Meeting"}))
+	if got != "_Billing_=NonBillable _Source_=baca _Type_=Meeting" {
+		t.Fatal(got)
+	}
+}
+
+func TestEdit(t *testing.T) {
+	rules := map[string]string{"_Billing_": "Billable"}
+	nb := map[string]string{"_Billing_": "NonBillable"}
+	cases := []struct {
+		name                     string
+		current, oldOwn, newOwn  map[string]string
+		oldRules, newRules, want string
+	}{
+		{"pick an exception", map[string]string{"_Billing_": "Billable"}, nil, nb, "", "", "_Billing_=NonBillable"},
+		{"back to the default", map[string]string{"_Billing_": "NonBillable"}, nb, nil, "", "", "_Billing_=Billable"},
+		// the user's pick wins over a value set by hand in Tempo
+		{"pick over a hand-set value", map[string]string{"_Billing_": "Internal"}, nil, nb, "", "", "_Billing_=NonBillable"},
+		// an exception the edit does not touch leaves a hand-set value alone
+		{"untouched exception", map[string]string{"_Billing_": "Internal"}, nb, nb, "", "", "_Billing_=Internal"},
+		{"untouched exception, sent before", map[string]string{"_Billing_": "NonBillable"}, nb, nb, "", "", "_Billing_=NonBillable"},
+		// no rule for it: the default is "not set"
+		{"drop an attribute without a rule", map[string]string{"_Billing_": "Billable", "_Type_": "Meeting"}, map[string]string{"_Type_": "Meeting"}, nil, "", "", "_Billing_=Billable"},
+	}
+	for _, c := range cases {
+		if got := show(Edit(c.current, rules, c.oldOwn, rules, c.newOwn)); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+	// the exception travels with the entry to another ticket
+	if got := show(Edit(map[string]string{"_Billing_": "NonBillable"}, rules, nb, map[string]string{"_Billing_": "Internal"}, nb)); got != "_Billing_=NonBillable" {
+		t.Errorf("move: %s", got)
+	}
+}

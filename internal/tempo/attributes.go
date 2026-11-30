@@ -74,6 +74,51 @@ func (c *Client) Attributes(ticket string) map[string]string {
 	return AttributesFor(c.cfg.WorkAttributes, ticket)
 }
 
+// Rules returns the work attribute rules from the settings.
+func (c *Client) Rules() []AttributeRule {
+	return append([]AttributeRule{}, c.cfg.WorkAttributes...)
+}
+
+// Effective is what a worklog gets: the rules' attributes with the entry's own on top.
+func Effective(rules, own map[string]string) map[string]string {
+	out := make(map[string]string, len(rules)+len(own))
+	for k, v := range rules {
+		out[k] = v
+	}
+	for k, v := range own {
+		out[k] = v
+	}
+	return out
+}
+
+// Edit computes the attributes of a logged worklog being edited: Reapply between the old and
+// the new effective values (rules plus the entry's own), so values set by hand in Tempo stay,
+// except for an attribute whose own value this edit changes - that one is what the user just
+// picked. Picking the default again sends the rule's value, or removes the attribute when no
+// rule sets it.
+func Edit(current, oldRules, oldOwn, newRules, newOwn map[string]string) map[string]string {
+	newEff := Effective(newRules, newOwn)
+	out := Reapply(current, Effective(oldRules, oldOwn), newEff)
+	picked := map[string]bool{}
+	for k := range oldOwn {
+		picked[k] = true
+	}
+	for k := range newOwn {
+		picked[k] = true
+	}
+	for k := range picked {
+		if oldOwn[k] == newOwn[k] {
+			continue
+		}
+		if v, ok := newEff[k]; ok {
+			out[k] = v
+		} else {
+			delete(out, k)
+		}
+	}
+	return out
+}
+
 // Reapply moves a logged worklog's attributes from one ticket's rules to another's (the same
 // ticket when only the description changes). A value the old rules set and nobody changed since
 // is dropped; a value set by hand in Tempo stays; the new rules fill what is missing.

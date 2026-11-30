@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -132,7 +133,7 @@ func TestEntryString(t *testing.T) {
 		t.Fatal(e.String())
 	}
 	back, ok := ParseEntry(e.String())
-	if !ok || back != (Entry{Start: 420, End: 430, Ticket: "ABC-1", Logged: true, WorklogID: "77"}) {
+	if !ok || !reflect.DeepEqual(back, Entry{Start: 420, End: 430, Ticket: "ABC-1", Logged: true, WorklogID: "77"}) {
 		t.Fatalf("%+v", back)
 	}
 	if (Entry{Start: 0, End: 5}).String() != "[00:00 - 00:05] - ??? - Continue task" {

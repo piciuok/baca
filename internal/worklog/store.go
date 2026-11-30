@@ -294,9 +294,10 @@ func (s *Store) changeLogged(date time.Time, key string, fn func(*Entry)) (DayVi
 	return view(date, nf.Day(date)), nil
 }
 
-// UpdateLogged changes the ticket and description of a logged entry (after Tempo took the change).
-func (s *Store) UpdateLogged(date time.Time, key, ticket, desc string) (DayView, error) {
-	return s.changeLogged(date, key, func(e *Entry) { e.Ticket, e.Desc = ticket, desc })
+// UpdateLogged changes the ticket, description and own work attributes of a logged entry (after
+// Tempo took the change).
+func (s *Store) UpdateLogged(date time.Time, key, ticket, desc string, attrs map[string]string) (DayView, error) {
+	return s.changeLogged(date, key, func(e *Entry) { e.Ticket, e.Desc, e.Attrs = ticket, desc, attrs })
 }
 
 // UnmarkLogged turns a logged entry back into an open one (after its worklog was deleted in Tempo).

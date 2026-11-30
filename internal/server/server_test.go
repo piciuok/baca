@@ -508,3 +508,73 @@ func TestWorkAttributes(t *testing.T) {
 		t.Fatalf("attributes = %+v", out.Attributes)
 	}
 }
+
+// A block's own work attributes: saved as a marker, sent with the worklog over the rules, and
+// changed with "Edit in Tempo".
+func TestEntryAttributes(t *testing.T) {
+	srv, fake, path := setup(t, "")
+	var cfg struct {
+		WorkAttributes []tempo.AttributeRule `json:"workAttributes"`
+	}
+	if call(t, srv, "GET", "/api/config", "", &cfg); len(cfg.WorkAttributes) != 4 {
+		t.Fatalf("config rules = %+v", cfg.WorkAttributes)
+	}
+	var day worklog.DayView
+	body := `{"base":"","entries":[{"start":420,"end":480,"ticket":"ABC-1","desc":"Sync","attrs":{"_Billing_":"Internal"}},{"start":480,"end":540,"ticket":"ABC-1","desc":"Work","attrs":{}}]}`
+	if code := call(t, srv, "PUT", "/api/days/2026-11-03", body, &day); code != 200 {
+		t.Fatalf("put: %d", code)
+	}
+	b, _ := os.ReadFile(path)
+	if string(b) != "@Tuesday 03.11\n[07:00 - 08:00] - ABC-1 - Sync #[_Billing_=Internal]\n[08:00 - 09:00] - ABC-1 - Work\n" {
+		t.Fatalf("file: %q", b)
+	}
+	bad := `{"base":"` + day.Hash + `","entries":[{"start":420,"end":480,"ticket":"ABC-1","attrs":{"_Billing_":"a];b"}}]}`
+	if code := call(t, srv, "PUT", "/api/days/2026-11-03", bad, nil); code != http.StatusUnprocessableEntity {
+		t.Fatalf("bad attribute value: %d", code)
+	}
+
+	var out struct {
+		Day worklog.DayView `json:"day"`
+	}
+	if code := call(t, srv, "POST", "/api/days/2026-11-03/log", `{"hash":"`+day.Hash+`"}`, &out); code != 200 || len(fake.created) != 2 {
+		t.Fatalf("log: %d %d", code, len(fake.created))
+	}
+	if a, b := attrs(fake.created[0]), attrs(fake.created[1]); a != "_Billing_=Internal _Source_=baca" || b != "_Billing_=Billable _Source_=baca" {
+		t.Fatalf("attributes = %s | %s", a, b)
+	}
+	b, _ = os.ReadFile(path)
+	if !strings.Contains(string(b), "*[07:00 - 08:00] - ABC-1 - Sync #[_Billing_=Internal] #~9001~#\n") {
+		t.Fatalf("file:\n%s", b)
+	}
+
+	// Edit in Tempo: the second block becomes Internal (the description stays)
+	e := out.Day.Entries[1]
+	upd := `{"hash":"` + out.Day.Hash + `","key":"` + e.Key() + `","ticket":"ABC-1","desc":"Work","attrs":{"_Billing_":"Internal"}}`
+	if code := call(t, srv, "POST", "/api/days/2026-11-03/logged/update", upd, &out); code != 200 || len(fake.updates) != 1 {
+		t.Fatalf("update: %d %d", code, len(fake.updates))
+	}
+	if a := attrs(fake.updates[0]); a != "_Billing_=Internal _Source_=baca" {
+		t.Fatalf("attributes = %s", a)
+	}
+	b, _ = os.ReadFile(path)
+	if !strings.Contains(string(b), "*[08:00 - 09:00] - ABC-1 - Work #[_Billing_=Internal] #~9002~#\n") {
+		t.Fatalf("file:\n%s", b)
+	}
+	// without attrs in the request they stay; nothing changed, nothing sent
+	same := `{"hash":"` + out.Day.Hash + `","key":"` + e.Key() + `","ticket":"ABC-1","desc":"Work"}`
+	if code := call(t, srv, "POST", "/api/days/2026-11-03/logged/update", same, &out); code != 200 || len(fake.updates) != 1 {
+		t.Fatalf("no-op update: %d %d", code, len(fake.updates))
+	}
+	// back to the default: the rule's value goes to Tempo, the marker leaves the file
+	back := `{"hash":"` + out.Day.Hash + `","key":"` + e.Key() + `","ticket":"ABC-1","desc":"Work","attrs":{}}`
+	if code := call(t, srv, "POST", "/api/days/2026-11-03/logged/update", back, &out); code != 200 || len(fake.updates) != 2 {
+		t.Fatalf("back: %d %d", code, len(fake.updates))
+	}
+	if a := attrs(fake.updates[1]); a != "_Billing_=Billable _Source_=baca" {
+		t.Fatalf("attributes = %s", a)
+	}
+	b, _ = os.ReadFile(path)
+	if !strings.Contains(string(b), "*[08:00 - 09:00] - ABC-1 - Work #~9002~#\n") {
+		t.Fatalf("file:\n%s", b)
+	}
+}
