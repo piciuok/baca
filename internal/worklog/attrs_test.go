@@ -31,18 +31,48 @@ func TestAttrsParseAnywhere(t *testing.T) {
 		// typed by hand after the logged marker or in the middle; two markers merge
 		"*[10:00 - 11:00] - ABC-1 - Sync #~9~# #[_A_=1]": {Start: 600, End: 660, Ticket: "ABC-1", Desc: "Sync",
 			Logged: true, WorklogID: "9", Attrs: map[string]string{"_A_": "1"}},
-		"[10:00 - 11:00] - ABC-1 - Fix #[_A_=1] the bug #[_B_=x=y]": {Start: 600, End: 660, Ticket: "ABC-1", Desc: "Fix the bug",
+		"[10:00 - 11:00] - ABC-1 - Fix #[_A_=1] the bug #[_B_=x%3Dy]": {Start: 600, End: 660, Ticket: "ABC-1", Desc: "Fix the bug",
 			Attrs: map[string]string{"_A_": "1", "_B_": "x=y"}},
+		// a key Tempo made from a name with brackets and Polish letters
+		"[10:00 - 11:00] - ABC-1 - Bench #[_Typ(płatnyława)_=Non-billable]": {Start: 600, End: 660, Ticket: "ABC-1", Desc: "Bench",
+			Attrs: map[string]string{"_Typ(płatnyława)_": "Non-billable"}},
 		// only the marker: Continue task
 		"[10:00 - 11:00] - ABC-1 - #[_A_=1]": {Start: 600, End: 660, Ticket: "ABC-1", Attrs: map[string]string{"_A_": "1"}},
 		// not markers: the text stays in the description
-		"[10:00 - 11:00] - ABC-1 - arr#[0] and #[todo] and #[_A_=]": {Start: 600, End: 660, Ticket: "ABC-1",
-			Desc: "arr#[0] and #[todo] and #[_A_=]"},
+		"[10:00 - 11:00] - ABC-1 - arr#[0] and #[todo] and #[_A_=] and #[a == b] and #[if x = 1]": {Start: 600, End: 660, Ticket: "ABC-1",
+			Desc: "arr#[0] and #[todo] and #[_A_=] and #[a == b] and #[if x = 1]"},
 	} {
 		got, ok := ParseEntry(line)
 		if !ok || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s\n got %+v\nwant %+v", line, got, want)
 		}
+	}
+}
+
+// Tempo makes keys from attribute names, so a key or a value can hold anything: what the
+// marker uses is escaped and reads back the same.
+func TestAttrsAnyCharacters(t *testing.T) {
+	attrs := map[string]string{
+		"_Typ(płatny/ława)_": "Non-billable",
+		"a b=c;d[e]#f%g":     "x;y] #z=1 50% done",
+		"tab\tkey":           "two  spaces\nline",
+		"_Ok_":               "100%",
+	}
+	e := Entry{Start: 600, End: 660, Ticket: "ABC-1", Desc: "Sync", Logged: true, WorklogID: "3", Attrs: attrs}
+	if err := Validate([]Entry{e}); err != nil {
+		t.Fatal(err)
+	}
+	line := e.String()
+	if strings.ContainsAny(strings.SplitN(line, " - ", 4)[3], "\n\t") {
+		t.Fatalf("control characters in the line: %q", line)
+	}
+	back, ok := ParseEntry(line)
+	if !ok || !reflect.DeepEqual(back, e) {
+		t.Fatalf("%s\n got %+v\nwant %+v", line, back, e)
+	}
+	// a hand-typed "%" that is no escape stays; an escape that is no UTF-8 stays as typed
+	if got, _ := ParseEntry("[10:00 - 11:00] - A-1 - x #[_A_=50%; _B_=%41; _C_=%C5]"); got.Attrs["_A_"] != "50%" || got.Attrs["_B_"] != "%41" || got.Attrs["_C_"] != "%C5" {
+		t.Fatalf("%+v", got.Attrs)
 	}
 }
 
@@ -54,12 +84,10 @@ func TestDescriptionCannotForgeAttrs(t *testing.T) {
 }
 
 func TestValidateAttrs(t *testing.T) {
-	if err := Validate([]Entry{{Start: 60, End: 120, Attrs: map[string]string{"_Billing_": "Non billable", "x.y-1": "a=b"}}}); err != nil {
+	if err := Validate([]Entry{{Start: 60, End: 120, Attrs: map[string]string{"_Billing_": "Non billable", "_Typ(płatny/ława)_": "a=b"}}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []map[string]string{
-		{"": "x"}, {"a b": "x"}, {"a=b": "x"}, {"_A_": ""}, {"_A_": "x;y"}, {"_A_": "x]"}, {"_A_": "#x"}, {"_A_": " x"}, {"_A_": "x\ny"},
-	} {
+	for _, bad := range []map[string]string{{"": "x"}, {"_A_": ""}, {"_A_": " x"}, {"_A_": "x "}} {
 		if err := Validate([]Entry{{Start: 60, End: 120, Attrs: bad}}); err == nil {
 			t.Errorf("accepted %q", bad)
 		}

@@ -528,7 +528,7 @@ func TestEntryAttributes(t *testing.T) {
 	if string(b) != "@Tuesday 03.11\n[07:00 - 08:00] - ABC-1 - Sync #[_Billing_=Internal]\n[08:00 - 09:00] - ABC-1 - Work\n" {
 		t.Fatalf("file: %q", b)
 	}
-	bad := `{"base":"` + day.Hash + `","entries":[{"start":420,"end":480,"ticket":"ABC-1","attrs":{"_Billing_":"a];b"}}]}`
+	bad := `{"base":"` + day.Hash + `","entries":[{"start":420,"end":480,"ticket":"ABC-1","attrs":{"_Billing_":" x"}}]}`
 	if code := call(t, srv, "PUT", "/api/days/2026-11-03", bad, nil); code != http.StatusUnprocessableEntity {
 		t.Fatalf("bad attribute value: %d", code)
 	}
